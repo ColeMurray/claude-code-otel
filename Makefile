@@ -1,5 +1,6 @@
 # Claude Code Observability Stack
 .PHONY: help up down logs restart clean validate-config
+DOCKER_COMPOSE := ./scripts/docker-compose.sh
 
 help: ## Show this help message
 	@echo "Claude Code Observability Stack"
@@ -10,7 +11,7 @@ help: ## Show this help message
 
 up: ## Start the observability stack
 	@echo "🚀 Starting Claude Code observability stack..."
-	docker compose up -d
+	$(DOCKER_COMPOSE) up -d
 	@echo "✅ Stack started!"
 	@echo "📊 Grafana: http://localhost:3000 (admin/admin)"
 	@echo "🔍 Prometheus: http://localhost:9090"
@@ -19,29 +20,29 @@ up: ## Start the observability stack
 
 down: ## Stop the observability stack
 	@echo "🛑 Stopping Claude Code observability stack..."
-	docker compose down
+	$(DOCKER_COMPOSE) down
 	@echo "✅ Stack stopped!"
 
 restart: ## Restart the observability stack
 	@echo "🔄 Restarting Claude Code observability stack..."
-	docker compose restart
+	$(DOCKER_COMPOSE) restart
 	@echo "✅ Stack restarted!"
 
 logs: ## Show logs from all services
-	docker compose logs -f
+	$(DOCKER_COMPOSE) logs -f
 
 logs-collector: ## Show OpenTelemetry collector logs
-	docker compose logs -f otel-collector
+	$(DOCKER_COMPOSE) logs -f otel-collector
 
 logs-prometheus: ## Show Prometheus logs
-	docker compose logs -f prometheus
+	$(DOCKER_COMPOSE) logs -f prometheus
 
 logs-grafana: ## Show Grafana logs
-	docker compose logs -f grafana
+	$(DOCKER_COMPOSE) logs -f grafana
 
 clean: ## Clean up containers and volumes
 	@echo "🧹 Cleaning up..."
-	docker compose down -v
+	$(DOCKER_COMPOSE) down -v
 	docker system prune -f
 	@echo "✅ Cleanup complete!"
 
@@ -52,7 +53,7 @@ clean: ## Clean up containers and volumes
 validate-config: ## Validate all configuration files
 	@echo "✅ Validating configurations..."
 	@echo "📋 Checking docker compose.yml..."
-	docker compose config > /dev/null && echo "✅ docker compose.yml is valid"
+	@$(DOCKER_COMPOSE) config > /dev/null && echo "✅ docker compose.yml is valid"
 	@echo "📋 Checking collector-config.yaml..."
 	@if command -v otelcol-contrib >/dev/null 2>&1; then \
 		otelcol-contrib --config-validate --config=collector-config.yaml; \
@@ -64,7 +65,7 @@ validate-config: ## Validate all configuration files
 status: ## Show stack status
 	@echo "📊 Claude Code Observability Stack Status"
 	@echo "==========================================="
-	@docker compose ps
+	@$(DOCKER_COMPOSE) ps
 	@echo ""
 	@echo "🌐 Service URLs:"
 	@echo "  Grafana:      http://localhost:3000"

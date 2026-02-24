@@ -40,6 +40,7 @@ analysis_results/
 prometheus_data/
 grafana_data/
 loki_data/
+.docker-local/
 
 # Temporary files
 tmp/
