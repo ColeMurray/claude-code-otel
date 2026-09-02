@@ -1,0 +1,123 @@
+// Ships Claude Code session transcripts into Loki.
+//
+// Claude Code writes every turn of every session to
+// ~/.claude/projects/<slugified-cwd>/<session-uuid>.jsonl. Unlike the
+// OpenTelemetry events, these records carry the full text of prompts,
+// assistant replies, tool inputs and tool results.
+
+logging {
+  level  = "info"
+  format = "logfmt"
+}
+
+local.file_match "claude_transcripts" {
+  path_targets = [{ __path__ = "/transcripts/*/*.jsonl" }]
+  sync_period  = "15s"
+}
+
+loki.source.file "claude_transcripts" {
+  targets       = local.file_match.claude_transcripts.targets
+  forward_to    = [loki.process.claude_transcripts.receiver]
+  tail_from_end = false
+}
+
+loki.process "claude_transcripts" {
+  forward_to = [loki.write.local.receiver]
+
+  stage.json {
+    expressions = {
+      record_type  = "type",
+      session_id   = "sessionId",
+      request_id   = "requestId",
+      record_uuid  = "uuid",
+      parent_uuid  = "parentUuid",
+      git_branch   = "gitBranch",
+      cwd          = "cwd",
+      cc_version   = "version",
+      ts           = "timestamp",
+      is_sidechain = "isSidechain",
+      msg          = "message",
+    }
+  }
+
+  stage.labels {
+    values = { record_type = "record_type" }
+  }
+
+  // Everything else is session bookkeeping: queue-operation, ai-title,
+  // file-history-snapshot, atis-latch, pr-link, mode. Add "attachment" to the
+  // keep-list to also index pasted file contents.
+  stage.match {
+    selector            = "{record_type!~\"user|assistant|system\"}"
+    action              = "drop"
+    drop_counter_reason = "not_a_conversation_record"
+  }
+
+  stage.regex {
+    source     = "cwd"
+    expression = "(?P<project>[^/]+)/?$"
+  }
+
+  stage.labels {
+    values = { project = "project" }
+  }
+
+  // One stream per file would grow without bound as sessions accumulate.
+  stage.label_drop {
+    values = ["filename"]
+  }
+
+  stage.match {
+    selector = "{record_type=\"assistant\"}"
+
+    stage.json {
+      source = "msg"
+      expressions = {
+        model                 = "model",
+        role                  = "role",
+        stop_reason           = "stop_reason",
+        input_tokens          = "usage.input_tokens",
+        output_tokens         = "usage.output_tokens",
+        cache_read_tokens     = "usage.cache_read_input_tokens",
+        cache_creation_tokens = "usage.cache_creation_input_tokens",
+      }
+    }
+  }
+
+  // Without this the whole existing backlog would land at ingest time.
+  stage.timestamp {
+    source            = "ts"
+    format            = "RFC3339Nano"
+    action_on_failure = "fudge"
+  }
+
+  stage.structured_metadata {
+    values = {
+      session_id            = "session_id",
+      request_id            = "request_id",
+      record_uuid           = "record_uuid",
+      parent_uuid           = "parent_uuid",
+      git_branch            = "git_branch",
+      cwd                   = "cwd",
+      cc_version            = "cc_version",
+      is_sidechain          = "is_sidechain",
+      model                 = "model",
+      stop_reason           = "stop_reason",
+      input_tokens          = "input_tokens",
+      output_tokens         = "output_tokens",
+      cache_read_tokens     = "cache_read_tokens",
+      cache_creation_tokens = "cache_creation_tokens",
+    }
+  }
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+
+  external_labels = {
+    job          = "claude-code-transcripts",
+    service_name = "claude-code-transcripts",
+  }
+}

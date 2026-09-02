@@ -30,6 +30,7 @@ Monitor development productivity with comprehensive session analytics, tool usag
 - **Tool Usage**: Monitor which Claude Code tools are used most frequently
 - **Performance Metrics**: API latency, success rates, and bottleneck identification
 - **Productivity Insights**: Lines of code changes, commits, and pull requests
+- **Conversation Capture**: Full prompt, response, tool call and tool result text, searchable in Grafana
 
 ### 📊 **Enhanced Analytics**
 - **API Request Tracking**: Monitor actual request counts by model version
@@ -47,19 +48,42 @@ Monitor development productivity with comprehensive session analytics, tool usag
 ## 🏗️ Architecture
 
 ```
-Claude Code → OpenTelemetry Collector → Prometheus (metrics) + Loki (events/logs)
-                                     ↓
-                              Grafana (visualization & analysis)
+Claude Code ──otlp──→ OpenTelemetry Collector ──→ Prometheus (metrics)
+                                              └─→ Loki (events)
+            ──jsonl─→ Grafana Alloy ─────────────→ Loki (conversations)
+                                                      ↓
+                                        Grafana (visualization & analysis)
 ```
+
+Two independent paths feed the stack. OpenTelemetry carries **metrics and event metadata**. Alloy tails the session transcripts Claude Code already writes to disk, which carry the **full text** of prompts, replies, tool inputs and tool results — see [Conversation Capture](#-conversation-capture).
 
 ### Components
 
 | Service | Purpose | Port | UI |
 |---------|---------|------|----| 
-| **OpenTelemetry Collector** | Metrics/logs ingestion | 4317 (gRPC), 4318 (HTTP) | - |
-| **Prometheus** | Metrics storage & querying | 9090 | http://localhost:9090 |
-| **Loki** | Log aggregation & storage | 3100 | - |
-| **Grafana** | Dashboards & visualization | 3000 | http://localhost:3000 |
+| **OpenTelemetry Collector** | Metrics/events ingestion | 4317 (gRPC), 4318 (HTTP) | - |
+| **Prometheus** | Metrics storage & querying | 9091 | http://localhost:9091 |
+| **Loki** | Log & conversation storage | 3100 | - |
+| **Grafana Alloy** | Transcript tailing → Loki | 12345 | http://localhost:12345 |
+| **Grafana** | Dashboards & visualization | 3001 | http://localhost:3001 |
+
+Grafana and Prometheus are published on **3001** and **9091** rather than their
+defaults, so the stack does not collide with an app already using 3000 or 9090.
+Inside the network they still listen on 3000 and 9090.
+
+### Persistence
+
+Each stateful service has a named volume, so `make down` and container upgrades keep
+their data:
+
+| Volume | Holds |
+|---|---|
+| `prometheus-data` | metric time series |
+| `loki-data` | events, conversations, and the compactor's retention state |
+| `alloy-data` | per-file read positions, so a restart resumes instead of re-ingesting |
+| `grafana-data` | users, preferences, and manually saved dashboards |
+
+`make clean` removes the volumes along with the containers, discarding all of it.
 
 ## 🚀 Quick Start
 
@@ -92,8 +116,8 @@ claude
 ```
 
 ### 3. Access Dashboards
-- **Grafana**: http://localhost:3000 (admin/admin)
-- **Prometheus**: http://localhost:9090
+- **Grafana**: http://localhost:3001 (admin/admin)
+- **Prometheus**: http://localhost:9091
 
 > 🖼️ **Visual Guide**: Check out the [Dashboard Screenshots](#-dashboard-screenshots) to see what your dashboards will look like!
 
@@ -108,6 +132,7 @@ Based on the [Claude Code Observability Documentation](CLAUDE_OBSERVABILITY.md),
 - `claude_code.commit.count` - Git commits created
 - `claude_code.cost.usage` - Cost of sessions by model
 - `claude_code.token.usage` - Token usage (input/output/cache/creation)
+- `claude_code.active_time.total` - Time spent actively working
 - `claude_code.code_edit_tool.decision` - Tool permission decisions
 
 ### Event Data
@@ -121,7 +146,7 @@ Based on the [Claude Code Observability Documentation](CLAUDE_OBSERVABILITY.md),
 
 ### Real-time Dashboard Analysis
 
-Access comprehensive analytics through the Grafana dashboard at http://localhost:3000:
+Access comprehensive analytics through the Grafana dashboard at http://localhost:3001:
 
 - **Cost Analysis**: Real-time cost tracking with model breakdowns
 - **Request Monitoring**: API request counts and patterns by model
@@ -157,31 +182,113 @@ Access comprehensive analytics through the Grafana dashboard at http://localhost
 
 ## 📋 Dashboard Sections
 
-The Grafana dashboard is organized into sections reflecting the observability documentation recommendations:
+The provisioned **Claude Code Observability** dashboard (`claude-code-dashboard.json`) refreshes every 30 seconds and has a **User** filter that scopes every panel to one or more users.
 
 ### 📊 Overview
-- Active sessions, cost, token usage, lines of code changed
+- Active sessions, total cost, total tokens, lines of code changed
+- API requests, active users (24h), active time, tool calls
 
-### 💰 Cost & Usage Analysis  
-- Cost trends by model, token usage breakdown
-- **NEW**: API request count tracking by model version
-- Implements cost monitoring recommendations
+### 💰 Cost & Usage Analysis
+- Cost rate by model (USD/hour), total cost by model, cost per 1K tokens
+- Token usage by type (input / output / cacheRead / cacheCreation)
+- API request count by model
 
 ### 🔧 Tool Usage & Performance
-- Tool frequency and success rates
-- Performance bottleneck identification
+- Tool calls over time, tool usage totals, tool success rate
+- Average tool execution time
+- Tool permission decisions (accept / reject, by source)
 
 ### ⚡ Performance & Errors
-- API latency by model, error rate tracking
-- Performance monitoring as recommended
+- API request duration by model (average and p95)
+- API errors by status code, API error rate
 
 ### 📝 User Activity & Productivity
-- Code changes, commits, pull requests
-- Productivity measurement insights
+- Lines of code changed, commits and pull requests
+- Daily / weekly / monthly active users
+- Cost by user, sessions by user
 
 ### 🔍 Event Logs
-- Real-time tool execution events and API errors
-- Structured log analysis for troubleshooting
+- Tool execution events, API requests, API errors
+
+### 💬 Conversations (full request & response)
+- Record counts: total transcript records, assistant turns, user turns
+- Transcript records by type over time
+- User prompts and assistant responses as readable text
+- Tool calls with their full argument payloads, and tool results
+- Full conversation stream of raw records, with per-turn token counts in the log details pane
+- Scoped by a **Project** filter and a **Session id contains** text box
+
+### Data sources
+- Metrics come from Prometheus scraping the collector. Prometheus keeps the collector's `job="claude-code"` label as `exported_job`; panels filter on `job="otel-collector"`.
+- Events come from Loki. Claude Code event attributes (`tool_name`, `model`, `duration_ms`, `success`, ...) are stored as structured metadata, so LogQL filters them directly, for example `| event_name="tool_result" | success="true"`.
+- Conversations come from Loki under `service_name="claude-code-transcripts"`, kept separate from the OTel event stream.
+- Datasources are provisioned with fixed uids `prometheus` and `loki`, which the dashboard references. [grafana-datasources.yml](grafana-datasources.yml) deletes any earlier entries of those names first so the uids apply on an existing volume, marks both read-only, and no longer provisions an alertmanager datasource.
+
+## 💬 Conversation Capture
+
+Claude Code's OpenTelemetry output deliberately carries **no message content**. `claude_code.api_request` reports `model`, `cost_usd`, `duration_ms` and token counts; `claude_code.user_prompt` redacts the prompt unless you set `OTEL_LOG_USER_PROMPTS=1`; assistant replies are never emitted at all.
+
+The content does exist on disk. Claude Code appends every turn to:
+
+```
+~/.claude/projects/<slugified-cwd>/<session-uuid>.jsonl
+```
+
+The **Alloy** service tails those files and ships them to the same Loki instance, so conversations sit beside the metrics and share a time axis.
+
+### What gets indexed
+
+Only conversation records — `user`, `assistant`, `system`. The rest of each file is session bookkeeping (`queue-operation`, `ai-title`, `file-history-snapshot`, `pr-link`, ...) and is dropped in [alloy-config.alloy](alloy-config.alloy). Add `attachment` to the keep-list there to also index pasted file contents.
+
+| Field | Where it lands | Use |
+|---|---|---|
+| `record_type` | label | `user` / `assistant` / `system` |
+| `project` | label | last path segment of the record's `cwd` |
+| `session_id`, `request_id`, `record_uuid`, `parent_uuid` | structured metadata | pick out one session or turn |
+| `model`, `stop_reason` | structured metadata | filter by model |
+| `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens` | structured metadata | per-turn usage from the record itself |
+| `git_branch`, `cwd`, `cc_version` | structured metadata | correlate with a branch or CLI version |
+| `is_sidechain` | structured metadata | separate subagent turns from the main thread |
+
+Record timestamps are parsed from the file, not taken at ingest, so the existing backlog lands on the right dates. Loki's `reject_old_samples` is off in [loki-config.yaml](loki-config.yaml) to allow that.
+
+### Querying
+
+```logql
+# Everything in one session
+{service_name="claude-code-transcripts"} | session_id="c2405f53-..."
+
+# Prompts only, rendered as plain text
+{service_name="claude-code-transcripts", record_type="user"}
+  | json t0="message.content[0].text" | t0 != "" | line_format "{{.t0}}"
+
+# Every Bash invocation with its command
+{service_name="claude-code-transcripts", record_type="assistant"}
+  |= `"name":"Bash"`
+
+# Turns from one model on one branch
+{service_name="claude-code-transcripts", record_type="assistant"}
+  | model="claude-opus-5" | git_branch="main"
+```
+
+`make transcripts` reports how many records are indexed; http://localhost:12345 shows Alloy's per-stage throughput.
+
+The dashboard opens on `now-6h`. Because records keep their original timestamps, widen the time picker to see sessions from before today.
+
+### ⚠️ Transcripts are not redacted
+
+Everything Claude Code read into context is in these files, including file contents, `.env` values and API keys. Before enabling this, note:
+
+- **Restrict access.** The stack ships with `admin/admin` and anonymous Loki. Do not expose either beyond localhost with transcripts indexed.
+- **Set retention.** `retention_period` in [loki-config.yaml](loki-config.yaml) defaults to 720h (30 days).
+- **Sizing.** Roughly 1–3 KB per record; large tool results dominate. Lines over 256 KB are truncated rather than dropped.
+- **Opting out.** Remove the `alloy` service from [docker-compose.yml](docker-compose.yml). The metrics and event pipelines are unaffected.
+
+Point Alloy elsewhere with `CLAUDE_TRANSCRIPTS_DIR`:
+
+```bash
+CLAUDE_TRANSCRIPTS_DIR=/path/to/projects make up
+```
 
 ## 🔧 Advanced Configuration
 
@@ -243,7 +350,12 @@ make clean                # Clean up containers and volumes
 # Monitoring
 make logs                 # View all logs
 make logs-collector       # View collector logs only
-make status              # Show service status
+make logs-prometheus      # View Prometheus logs only
+make logs-grafana         # View Grafana logs only
+make logs-loki            # View Loki logs only
+make logs-alloy           # View transcript shipper logs
+make status               # Show service status
+make transcripts          # Show transcript ingestion counts
 
 # Validation
 make validate-config     # Validate all configs

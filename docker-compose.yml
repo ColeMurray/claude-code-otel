@@ -22,8 +22,9 @@ services:
     container_name: prometheus
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
     ports:
-      - "9090:9090"
+      - "9091:9090"
     restart: unless-stopped
     depends_on: [otel-collector]
     networks:
@@ -32,10 +33,36 @@ services:
   loki:
     image: grafana/loki:latest
     container_name: loki
+    volumes:
+      - ./loki-config.yaml:/etc/loki/local-config.yaml:ro
+      - loki-data:/loki
     ports:
       - "3100:3100"
     command: -config.file=/etc/loki/local-config.yaml
     restart: unless-stopped
+    networks:
+      - otel-network
+
+  # Tails Claude Code session transcripts into Loki. These hold the full text of
+  # prompts, replies, tool inputs and tool results, none of which appears in the
+  # OpenTelemetry metrics or events.
+  alloy:
+    image: grafana/alloy:latest
+    container_name: alloy
+    user: root
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./alloy-config.alloy:/etc/alloy/config.alloy:ro
+      - ${CLAUDE_TRANSCRIPTS_DIR:-${HOME}/.claude/projects}:/transcripts:ro
+      - alloy-data:/var/lib/alloy/data
+    ports:
+      - "12345:12345"      # Alloy UI: pipeline health and per-stage throughput
+    restart: unless-stopped
+    depends_on: [loki]
     networks:
       - otel-network
 
@@ -50,9 +77,16 @@ services:
       - ./grafana-datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
       - ./grafana-dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
       - ./claude-code-dashboard.json:/var/lib/grafana/dashboards/claude-code-dashboard.json:ro
+      - grafana-data:/var/lib/grafana
     ports:
-      - "3000:3000"
+      - "3001:3000"
     restart: unless-stopped
     depends_on: [prometheus, loki]
     networks:
-      - otel-network 
+      - otel-network
+
+volumes:
+  loki-data:
+  alloy-data:
+  prometheus-data:
+  grafana-data: 
