@@ -24,6 +24,11 @@ exporters:
   otlphttp:
     endpoint: http://loki:3100/otlp
 
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+
 service:
   pipelines:
     metrics: 
@@ -35,3 +40,11 @@ service:
       receivers: [otlp]
       processors: [resource]
       exporters: [debug, otlphttp] 
+
+    # Spans arrive only when Claude Code runs with
+    # CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1 and OTEL_TRACES_EXPORTER=otlp.
+    # Kept off the debug exporter: spans are far noisier than metrics.
+    traces:
+      receivers: [otlp]
+      processors: [resource]
+      exporters: [otlp/tempo]

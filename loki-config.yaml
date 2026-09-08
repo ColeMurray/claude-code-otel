@@ -1,0 +1,68 @@
+# Replaces the image default so transcripts can be backfilled and retained.
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  grpc_listen_port: 9096
+  grpc_server_max_recv_msg_size: 8388608
+  grpc_server_max_send_msg_size: 8388608
+  log_level: info
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+
+schema_config:
+  configs:
+    - from: 2024-04-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+limits_config:
+  # Claude Code event attributes and transcript ids arrive as structured metadata.
+  allow_structured_metadata: true
+  volume_enabled: true
+
+  # Existing transcripts are months old; the default 7-day window would drop them.
+  reject_old_samples: false
+
+  # A tool_result holding a large file read can exceed 1 MB. Truncate rather
+  # than reject the whole entry.
+  max_line_size: 256KB
+  max_line_size_truncate: true
+
+  # Sized for backfilling the transcript history in one pass.
+  ingestion_rate_mb: 32
+  ingestion_burst_size_mb: 64
+  per_stream_rate_limit: 16MB
+  per_stream_rate_limit_burst: 32MB
+
+  retention_period: 720h
+  max_query_length: 0
+  max_entries_limit_per_query: 10000
+
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+
+ruler:
+  storage:
+    local:
+      directory: /loki/rules
+  rule_path: /loki/rules-temp
+
+analytics:
+  reporting_enabled: false

@@ -22,8 +22,9 @@ services:
     container_name: prometheus
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
     ports:
-      - "9090:9090"
+      - "9091:9090"
     restart: unless-stopped
     depends_on: [otel-collector]
     networks:
@@ -32,9 +33,80 @@ services:
   loki:
     image: grafana/loki:latest
     container_name: loki
+    volumes:
+      - ./loki-config.yaml:/etc/loki/local-config.yaml:ro
+      - loki-data:/loki
     ports:
       - "3100:3100"
     command: -config.file=/etc/loki/local-config.yaml
+    restart: unless-stopped
+    networks:
+      - otel-network
+
+  # Stores the spans Claude Code emits with the enhanced telemetry beta. One
+  # trace per user prompt, tagged with session.id.
+  tempo:
+    image: grafana/tempo:latest
+    container_name: tempo
+    user: root
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    volumes:
+      - ./tempo-config.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo-data:/var/tempo
+    ports:
+      - "3200:3200"      # Tempo HTTP API: Grafana datasource, `make session`
+    restart: unless-stopped
+    networks:
+      - otel-network
+
+  # Tails Claude Code session transcripts into Loki. These hold the full text of
+  # prompts, replies, tool inputs and tool results, none of which appears in the
+  # OpenTelemetry metrics or events.
+  alloy:
+    image: grafana/alloy:latest
+    container_name: alloy
+    user: root
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./alloy-config.alloy:/etc/alloy/config.alloy:ro
+      - ${CLAUDE_TRANSCRIPTS_DIR:-${HOME}/.claude/projects}:/transcripts:ro
+      - alloy-data:/var/lib/alloy/data
+    ports:
+      - "12345:12345"      # Alloy UI: pipeline health and per-stage throughput
+    restart: unless-stopped
+    depends_on: [loki]
+    networks:
+      - otel-network
+
+  # Token and cost dashboard from telemetry-dev/stats. Reads the same
+  # transcripts as Alloy into its own SQLite database. Its cost figures are
+  # estimated from the models.dev catalog; Grafana shows the cost Claude Code
+  # reports. The adapter only scans ~/.claude/projects, so the mount must land
+  # under the container user's home.
+  stats:
+    build:
+      context: ./stats
+      args:
+        STATS_VERSION: ${STATS_VERSION:-0.1.5}
+    container_name: stats
+    environment:
+      - TZ=${TZ:-America/Toronto}
+      - TELEMETRY_STATS_DATA_DIR=/var/lib/telemetry-stats
+      - STATS_SYNC_INTERVAL=60
+    volumes:
+      - ${CLAUDE_TRANSCRIPTS_DIR:-${HOME}/.claude/projects}:/root/.claude/projects:ro
+      - stats-data:/var/lib/telemetry-stats
+    ports:
+      - "3847:3847"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3847/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
     restart: unless-stopped
     networks:
       - otel-network
@@ -50,9 +122,18 @@ services:
       - ./grafana-datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
       - ./grafana-dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
       - ./claude-code-dashboard.json:/var/lib/grafana/dashboards/claude-code-dashboard.json:ro
+      - grafana-data:/var/lib/grafana
     ports:
-      - "3000:3000"
+      - "3001:3000"
     restart: unless-stopped
-    depends_on: [prometheus, loki]
+    depends_on: [prometheus, loki, tempo]
     networks:
-      - otel-network 
+      - otel-network
+
+volumes:
+  tempo-data:
+  loki-data:
+  alloy-data:
+  prometheus-data:
+  grafana-data:
+  stats-data: 
