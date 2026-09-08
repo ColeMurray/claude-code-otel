@@ -43,6 +43,22 @@ services:
     networks:
       - otel-network
 
+  # Stores the spans Claude Code emits with the enhanced telemetry beta. One
+  # trace per user prompt, tagged with session.id.
+  tempo:
+    image: grafana/tempo:latest
+    container_name: tempo
+    user: root
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    volumes:
+      - ./tempo-config.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo-data:/var/tempo
+    ports:
+      - "3200:3200"      # Tempo HTTP API: Grafana datasource, `make session`
+    restart: unless-stopped
+    networks:
+      - otel-network
+
   # Tails Claude Code session transcripts into Loki. These hold the full text of
   # prompts, replies, tool inputs and tool results, none of which appears in the
   # OpenTelemetry metrics or events.
@@ -110,11 +126,12 @@ services:
     ports:
       - "3001:3000"
     restart: unless-stopped
-    depends_on: [prometheus, loki]
+    depends_on: [prometheus, loki, tempo]
     networks:
       - otel-network
 
 volumes:
+  tempo-data:
   loki-data:
   alloy-data:
   prometheus-data:

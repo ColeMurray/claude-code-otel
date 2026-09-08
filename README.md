@@ -32,6 +32,7 @@ Monitor development productivity with comprehensive session analytics, tool usag
 - **Productivity Insights**: Lines of code changes, commits, and pull requests
 - **Conversation Capture**: Full prompt, response, tool call and tool result text, searchable in Grafana
 - **Token & Cost Dashboard**: [Telemetry Stats](https://github.com/telemetry-dev/stats) runs beside Grafana for per-model, per-project and per-session token views
+- **Session Traceability**: pick one session and every panel narrows to it, across metrics, events, transcripts and traces. Sessions carry the title Claude Code gave them
 
 ### 📊 **Enhanced Analytics**
 - **API Request Tracking**: Monitor actual request counts by model version
@@ -50,14 +51,15 @@ Monitor development productivity with comprehensive session analytics, tool usag
 
 ```
 Claude Code ──otlp──→ OpenTelemetry Collector ──→ Prometheus (metrics)
-                                              └─→ Loki (events)
-            ──jsonl─→ Grafana Alloy ─────────────→ Loki (conversations)
+                                              ├─→ Loki (events)
+                                              └─→ Tempo (traces, opt-in beta)
+            ──jsonl─→ Grafana Alloy ─────────────→ Loki (conversations, session titles)
                                                       ↓
                                         Grafana (visualization & analysis)
             ──jsonl─→ Telemetry Stats ───────────→ SQLite → stats UI (tokens & cost)
 ```
 
-Three paths feed the stack. OpenTelemetry carries **metrics and event metadata**. Alloy tails the session transcripts Claude Code already writes to disk, which carry the **full text** of prompts, replies, tool inputs and tool results — see [Conversation Capture](#-conversation-capture). Telemetry Stats reads the same transcripts into its own database for a second, token-centric view — see [Telemetry Stats](#-telemetry-stats).
+Three paths feed the stack. OpenTelemetry carries **metrics, event metadata and spans**. Alloy tails the session transcripts Claude Code already writes to disk, which carry the **full text** of prompts, replies, tool inputs and tool results — see [Conversation Capture](#-conversation-capture). Telemetry Stats reads the same transcripts into its own database for a second, token-centric view — see [Telemetry Stats](#-telemetry-stats). The session id is the same in all of them — see [Session Traceability](#-session-traceability).
 
 ### Components
 
@@ -66,6 +68,7 @@ Three paths feed the stack. OpenTelemetry carries **metrics and event metadata**
 | **OpenTelemetry Collector** | Metrics/events ingestion | 4317 (gRPC), 4318 (HTTP) | - |
 | **Prometheus** | Metrics storage & querying | 9091 | http://localhost:9091 |
 | **Loki** | Log & conversation storage | 3100 | - |
+| **Tempo** | Trace storage | 3200 | - |
 | **Grafana Alloy** | Transcript tailing → Loki | 12345 | http://localhost:12345 |
 | **Grafana** | Dashboards & visualization | 3001 | http://localhost:3001 |
 | **Telemetry Stats** | Token & cost dashboard | 3847 | http://localhost:3847 |
@@ -83,6 +86,7 @@ their data:
 |---|---|
 | `prometheus-data` | metric time series |
 | `loki-data` | events, conversations, and the compactor's retention state |
+| `tempo-data` | spans, 30-day retention |
 | `alloy-data` | per-file read positions, so a restart resumes instead of re-ingesting |
 | `grafana-data` | users, preferences, and manually saved dashboards |
 | `stats-data` | Telemetry Stats' SQLite database, pinned timezone, and pricing cache |
@@ -110,6 +114,10 @@ export OTEL_METRICS_EXPORTER=otlp
 export OTEL_LOGS_EXPORTER=otlp
 export OTEL_EXPORTER_OTLP_PROTOCOL=grpc
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
+
+# Traces (beta): one trace per prompt, tagged with the session id
+export CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1
+export OTEL_TRACES_EXPORTER=otlp
 
 # For debugging (faster export intervals)
 export OTEL_METRIC_EXPORT_INTERVAL=10000
@@ -190,6 +198,7 @@ Access comprehensive analytics through the Grafana dashboard at http://localhost
 The provisioned **Claude Code Observability** dashboard (`claude-code-dashboard.json`) refreshes every 30 seconds and has a **User** filter that scopes every panel to one or more users.
 
 ### 📊 Overview
+- **Session Index**: one row per session with its title, user, project, first-seen time, cost, tokens and transcript records. Clicking a session id focuses every panel on it
 - Active sessions, total cost, total tokens, lines of code changed
 - API requests, active users (24h), active time, tool calls
 
@@ -215,19 +224,24 @@ The provisioned **Claude Code Observability** dashboard (`claude-code-dashboard.
 ### 🔍 Event Logs
 - Tool execution events, API requests, API errors
 
+### 🧵 Traces
+- Interactions: one row per user prompt, from the `claude_code.interaction` root span
+- Trace search for the selected session. Empty until tracing is enabled in Claude Code
+
 ### 💬 Conversations (full request & response)
 - Record counts: total transcript records, assistant turns, user turns
 - Transcript records by type over time
 - User prompts and assistant responses as readable text
 - Tool calls with their full argument payloads, and tool results
 - Full conversation stream of raw records, with per-turn token counts in the log details pane
-- Scoped by a **Project** filter and a **Session id contains** text box
+- Scoped by the **Project** and **Session** filters, which apply to the whole dashboard
 
 ### Data sources
 - Metrics come from Prometheus scraping the collector. Prometheus keeps the collector's `job="claude-code"` label as `exported_job`; panels filter on `job="otel-collector"`.
 - Events come from Loki. Claude Code event attributes (`tool_name`, `model`, `duration_ms`, `success`, ...) are stored as structured metadata, so LogQL filters them directly, for example `| event_name="tool_result" | success="true"`.
 - Conversations come from Loki under `service_name="claude-code-transcripts"`, kept separate from the OTel event stream. The `project` label is the full working directory path, so two checkouts with the same directory name stay apart.
-- Datasources are provisioned with fixed uids `prometheus` and `loki`, which the dashboard references. [grafana-datasources.yml](grafana-datasources.yml) deletes any earlier entries of those names first so the uids apply on an existing volume, marks both read-only, and no longer provisions an alertmanager datasource.
+- Traces come from Tempo. Spans carry `session.id`; the Tempo datasource maps it to `session_id` so a span's logs button lands in that session's events and transcripts, and the Loki datasource links any `session_id` value back to the session's traces.
+- Datasources are provisioned with fixed uids `prometheus`, `loki` and `tempo`, which the dashboard references. [grafana-datasources.yml](grafana-datasources.yml) deletes any earlier entries of those names first so the uids apply on an existing volume, marks both read-only, and no longer provisions an alertmanager datasource.
 
 ## 💬 Conversation Capture
 
@@ -243,13 +257,14 @@ The **Alloy** service tails those files and ships them to the same Loki instance
 
 ### What gets indexed
 
-Only conversation records — `user`, `assistant`, `system`. The rest of each file is session bookkeeping (`queue-operation`, `ai-title`, `file-history-snapshot`, `pr-link`, ...) and is dropped in [alloy-config.alloy](alloy-config.alloy). Add `attachment` to the keep-list there to also index pasted file contents.
+Conversation records — `user`, `assistant`, `system` — and the two title records, `ai-title` and `custom-title`, which name a session. The rest of each file is session bookkeeping (`queue-operation`, `file-history-snapshot`, `pr-link`, ...) and is dropped in [alloy-config.alloy](alloy-config.alloy). Add `attachment` to the keep-list there to also index pasted file contents.
 
 | Field | Where it lands | Use |
 |---|---|---|
-| `record_type` | label | `user` / `assistant` / `system` |
-| `project` | label | last path segment of the record's `cwd` |
+| `record_type` | label | `user` / `assistant` / `system` / `ai-title` / `custom-title` |
+| `project` | label | full path of the record's `cwd` |
 | `session_id`, `request_id`, `record_uuid`, `parent_uuid` | structured metadata | pick out one session or turn |
+| `session_title` | structured metadata | the session's name, on title records only |
 | `model`, `stop_reason` | structured metadata | filter by model |
 | `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens` | structured metadata | per-turn usage from the record itself |
 | `git_branch`, `cwd`, `cc_version` | structured metadata | correlate with a branch or CLI version |
@@ -294,6 +309,69 @@ Point Alloy elsewhere with `CLAUDE_TRANSCRIPTS_DIR`:
 ```bash
 CLAUDE_TRANSCRIPTS_DIR=/path/to/projects make up
 ```
+
+## 🧵 Session Traceability
+
+A session is one run of `claude`. Claude Code assigns it a UUID and stamps that id on everything it emits, so one id pulls the same session out of every store:
+
+| Store | Where the id lives |
+|---|---|
+| Prometheus | `session_id` label on every `claude_code_*` metric |
+| Loki events | `session_id` structured metadata on every event |
+| Loki transcripts | `session_id` structured metadata on every record; also the transcript filename |
+| Tempo | `session.id` attribute on every span |
+
+### In Grafana
+
+The **Session** dropdown lists the sessions Prometheus saw in the current time range. Choosing one narrows every panel to it. Any other id can be typed or pasted in, which is how a session that ran without telemetry is found in its transcript.
+
+The **Session Index** table at the top shows each session's title, user, project, first-seen time, cost, tokens and transcript record count. Clicking an id selects it. Titles come from the `ai-title` record Claude Code writes into the transcript once it has summarised the first exchange, or from `custom-title` when the user renamed the session. They are read by Alloy at ingest, so titles for sessions indexed before this feature exist only after a re-ingest (see [Upgrading from the basename project label](#upgrading-from-the-basename-project-label) for the procedure).
+
+From a span in the **Traces** row, the logs button opens the session's events and transcripts in Loki. From any log line's details pane, the `traces` link next to `session_id` opens the session's spans in Tempo.
+
+### Finer joins
+
+Session id is the only key present in all four stores. Within a session, these ids join pairs of them:
+
+| Key | Events | Transcripts | Spans | Meaning |
+|---|---|---|---|---|
+| `prompt_id` | all events | | root span `claude_code.interaction` | one user prompt and everything done to answer it |
+| `request_id` | `api_request`, `assistant_response` | `assistant` record | `claude_code.llm_request` | one Anthropic API call |
+| `message_uuid` / `record_uuid` | `user_prompt`, `assistant_response` | every record | | one transcript turn |
+| `tool_use_id` | `tool_result`, `tool_decision` | inside `assistant` message content | `claude_code.tool` | one tool call |
+
+```logql
+# The transcript record behind one API request event
+{service_name="claude-code-transcripts"} | request_id="req_011Cer..."
+
+# Every event for one prompt
+{service_name="claude-code"} | prompt_id="f5a3c1e2-..."
+```
+
+```traceql
+# Every prompt in a session, with its length and wall-clock time
+{ name = "claude_code.interaction" && .session.id = "471a99c2-..." }
+  | select(span.interaction.sequence, span.user_prompt_length, span.interaction.duration_ms)
+```
+
+### Enabling traces
+
+Tracing is a Claude Code beta. Add to the exports from [Configure Claude Code](#2-configure-claude-code):
+
+```bash
+export CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1
+export OTEL_TRACES_EXPORTER=otlp
+```
+
+Each prompt becomes one trace: a `claude_code.interaction` root with `claude_code.llm_request` and `claude_code.tool` children, subagent spans under the Agent tool. Spans carry token counts but no cost. `OTEL_LOG_TOOL_DETAILS=1` adds `file_path`, `full_command`, `skill_name` and `subagent_type` to tool spans. Span names and attributes may change while the beta lasts; the two dashboard queries above depend on them.
+
+### From the terminal
+
+```bash
+make session ID=471a99c2-f58c-4c8f-9126-3c778366a566
+```
+
+prints the session's title and what each store holds for it, with a Grafana link that opens the dashboard focused on that session.
 
 ## 🧮 Telemetry Stats
 
@@ -364,6 +442,12 @@ OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer token"
 OTEL_METRIC_EXPORT_INTERVAL=60000        # 1 minute (production)
 OTEL_LOGS_EXPORT_INTERVAL=5000           # 5 seconds
 
+# Traces (beta)
+CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1     # Required for spans
+OTEL_TRACES_EXPORTER=otlp
+OTEL_TRACES_EXPORT_INTERVAL=5000          # 5 seconds
+OTEL_LOG_TOOL_DETAILS=1                   # file paths, commands, skill and subagent names on tool spans
+
 # Privacy controls
 OTEL_LOG_USER_PROMPTS=1                   # Enable prompt content logging
 
@@ -377,7 +461,7 @@ OTEL_METRICS_INCLUDE_ACCOUNT_UUID=true
 
 The OpenTelemetry collector is configured with:
 - **Processors**: Resource enrichment and event filtering
-- **Multiple Pipelines**: Separate routing for metrics and different event types
+- **Multiple Pipelines**: Separate routing for metrics, events and traces
 - **Metric Relabeling**: Cardinality control for better performance
 
 ### Backend Considerations
@@ -386,6 +470,7 @@ Following the documentation recommendations:
 
 - **Metrics Backend**: Prometheus (time series) + optional columnar stores
 - **Events Backend**: Loki (log aggregation) with JSON parsing
+- **Traces Backend**: Tempo (local blocks) with trace-to-logs into Loki
 - **Cardinality Management**: Configurable attribute inclusion
 - **Retention**: Configure based on your analysis needs
 
@@ -406,8 +491,10 @@ make logs-grafana         # View Grafana logs only
 make logs-loki            # View Loki logs only
 make logs-alloy           # View transcript shipper logs
 make logs-stats           # View Telemetry Stats logs
+make logs-tempo           # View Tempo logs
 make status               # Show service status
 make transcripts          # Show transcript ingestion and stats sync counts
+make session ID=<uuid>    # Show one session across every store
 
 # Validation
 make validate-config     # Validate all configs

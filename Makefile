@@ -1,5 +1,5 @@
 # Claude Code Observability Stack
-.PHONY: help up down logs restart clean validate-config transcripts logs-stats
+.PHONY: help up down logs restart clean validate-config transcripts logs-stats logs-tempo session
 
 help: ## Show this help message
 	@echo "Claude Code Observability Stack"
@@ -16,6 +16,7 @@ up: ## Start the observability stack
 	@echo "🔍 Prometheus: http://localhost:9091"
 	@echo "📄 Loki: http://localhost:3100"
 	@echo "💬 Alloy (transcripts): http://localhost:12345"
+	@echo "🧵 Tempo (traces): http://localhost:3200"
 	@echo "🧮 Telemetry Stats (tokens & cost): http://localhost:3847"
 
 
@@ -49,6 +50,21 @@ logs-alloy: ## Show Alloy (transcript shipper) logs
 
 logs-stats: ## Show Telemetry Stats logs
 	docker compose logs -f stats
+
+logs-tempo: ## Show Tempo (trace store) logs
+	docker compose logs -f tempo
+
+session: ## Show what every store holds for one session: make session ID=<uuid>
+	@test -n "$(ID)" || (echo "usage: make session ID=<session-uuid>"; exit 1)
+	@echo "🧵 Session $(ID)"
+	@echo "===================================="
+	@echo "Title:              $$(curl -sG http://localhost:3100/loki/api/v1/query_range --data-urlencode 'query={service_name="claude-code-transcripts", record_type=~"ai-title|custom-title"} | session_id="$(ID)" | line_format "{{.session_title}}"' --data-urlencode 'limit=1' --data-urlencode "start=$$(($$(date +%s)-90*86400))000000000" | python3 -c 'import json,sys; r=json.load(sys.stdin)["data"]["result"]; print(r[0]["values"][0][1] if r else "(none)")' 2>/dev/null || echo "⚠️  Loki not reachable")"
+	@echo "Metrics (cost USD): $$(curl -sG http://localhost:9091/api/v1/query --data-urlencode 'query=sum(claude_code_cost_usage_USD_total{session_id="$(ID)"})' | python3 -c 'import json,sys; r=json.load(sys.stdin)["data"]["result"]; print(r[0]["value"][1] if r else 0)' 2>/dev/null || echo "⚠️  Prometheus not reachable")"
+	@echo "Events:             $$(curl -sG http://localhost:3100/loki/api/v1/query --data-urlencode 'query=sum(count_over_time({service_name="claude-code"} | session_id="$(ID)" [90d]))' | python3 -c 'import json,sys; r=json.load(sys.stdin)["data"]["result"]; print(r[0]["value"][1] if r else 0)' 2>/dev/null || echo "⚠️  Loki not reachable")"
+	@echo "Transcript records: $$(curl -sG http://localhost:3100/loki/api/v1/query --data-urlencode 'query=sum(count_over_time({service_name="claude-code-transcripts"} | session_id="$(ID)" [90d]))' | python3 -c 'import json,sys; r=json.load(sys.stdin)["data"]["result"]; print(r[0]["value"][1] if r else 0)' 2>/dev/null || echo "⚠️  Loki not reachable")"
+	@echo "Traces:             $$(curl -sG http://localhost:3200/api/search --data-urlencode 'q={ .session.id = "$(ID)" }' --data-urlencode 'limit=1000' --data-urlencode "start=$$(($$(date +%s)-30*86400))" --data-urlencode "end=$$(date +%s)" | python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("traces") or []))' 2>/dev/null || echo "⚠️  Tempo not reachable")"
+	@echo ""
+	@echo "📊 Grafana: http://localhost:3001/d/claude-code-obs?var-session=$(ID)&from=now-30d&to=now"
 
 transcripts: ## Show how many transcript records Loki has indexed
 	@echo "💬 Claude Code Transcript Ingestion"
@@ -103,6 +119,7 @@ status: ## Show stack status
 
 	@echo "  Collector:    http://localhost:4317 (gRPC), http://localhost:4318 (HTTP)"
 	@echo "  Alloy:        http://localhost:12345"
+	@echo "  Tempo:        http://localhost:3200"
 	@echo "  Stats:        http://localhost:3847"
 
 setup-claude: ## Display Claude Code telemetry setup instructions
@@ -116,6 +133,10 @@ setup-claude: ## Display Claude Code telemetry setup instructions
 	@echo "export OTEL_LOGS_EXPORTER=otlp"
 	@echo "export OTEL_EXPORTER_OTLP_PROTOCOL=grpc"
 	@echo "export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317"
+	@echo ""
+	@echo "For traces (beta), one trace per prompt tagged with session.id:"
+	@echo "export CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1"
+	@echo "export OTEL_TRACES_EXPORTER=otlp"
 	@echo ""
 	@echo "For debugging (faster export intervals):"
 	@echo "export OTEL_METRIC_EXPORT_INTERVAL=10000"

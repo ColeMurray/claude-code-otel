@@ -12,7 +12,7 @@
   "graphTooltip": 1,
   "refresh": "30s",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "time": {
     "from": "now-6h",
     "to": "now"
@@ -91,15 +91,29 @@
       },
       {
         "name": "session",
-        "label": "Session id contains",
-        "type": "textbox",
-        "query": "",
-        "current": {
-          "selected": false,
-          "text": "",
-          "value": ""
+        "label": "Session",
+        "description": "One Claude Code run. Lists sessions seen in metrics over the time range; paste any other id (for example from a transcript) as a custom value.",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
         },
-        "options": [],
+        "query": {
+          "query": "label_values(claude_code_session_count_total{user_email=~\"$user\"}, session_id)",
+          "refId": "session"
+        },
+        "definition": "label_values(claude_code_session_count_total{user_email=~\"$user\"}, session_id)",
+        "refresh": 2,
+        "multi": false,
+        "includeAll": true,
+        "allValue": ".*",
+        "allowCustomValue": true,
+        "sort": 0,
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        },
         "hide": 0
       }
     ]
@@ -149,6 +163,257 @@
       "panels": []
     },
     {
+      "id": 46,
+      "type": "table",
+      "title": "Session Index",
+      "description": "One row per session seen in the time range, in metrics or transcripts. Title comes from the transcript's ai-title or custom-title record. Click a session id to focus the whole dashboard on it.",
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 1
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "expr": "sum by (session_id, user_email) (increase(claude_code_cost_usage_USD_total{job=\"otel-collector\", user_email=~\"$user\"}[$__range]))"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "expr": "sum by (session_id) (increase(claude_code_token_usage_tokens_total{job=\"otel-collector\", user_email=~\"$user\"}[$__range]))"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "C",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "expr": "min by (session_id) (min_over_time(timestamp(claude_code_session_count_total{job=\"otel-collector\", user_email=~\"$user\"})[$__range:1m])) * 1000"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "refId": "D",
+          "queryType": "instant",
+          "expr": "max by (session_id, session_title) (count_over_time({service_name=\"claude-code-transcripts\", record_type=~\"ai-title|custom-title\"} | session_id=~\".+\" [30d]))"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "refId": "E",
+          "queryType": "instant",
+          "expr": "sum by (session_id, project) (count_over_time({service_name=\"claude-code-transcripts\", project=~\"$project\", record_type=~\"user|assistant\"} | session_id=~\".+\" [$__range]))"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "session_id",
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "pattern": "^(session_id|session_title|user_email|project|Value #A|Value #B|Value #C|Value #E)$"
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "session_id": 0,
+              "session_title": 1,
+              "user_email": 2,
+              "project": 3,
+              "Value #C": 4,
+              "Value #A": 5,
+              "Value #B": 6,
+              "Value #E": 7
+            },
+            "renameByName": {
+              "session_id": "Session",
+              "session_title": "Title",
+              "user_email": "User",
+              "project": "Project",
+              "Value #C": "First seen",
+              "Value #A": "Cost",
+              "Value #B": "Tokens",
+              "Value #E": "Records"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Session"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 320
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Focus this session",
+                    "url": "/d/claude-code-obs?${__url_time_range}&${user:queryparam}&${project:queryparam}&var-session=${__data.fields.Session}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cost"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tokens"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Records"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "First seen"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              },
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "User"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 220
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        },
+        "sortBy": [
+          {
+            "displayName": "First seen",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
       "id": 2,
       "type": "stat",
       "title": "Active Sessions",
@@ -163,7 +428,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "count(count by (session_id) (increase(claude_code_token_usage_tokens_total{job=\"otel-collector\", user_email=~\"$user\"}[$__range]) > 0)) or vector(0)",
+          "expr": "count(count by (session_id) (increase(claude_code_token_usage_tokens_total{job=\"otel-collector\", user_email=~\"$user\", session_id=~\"$session\"}[$__range]) > 0)) or vector(0)",
           "legendFormat": "__auto",
           "instant": true,
           "range": false,
@@ -174,7 +439,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 1
+        "y": 10
       },
       "fieldConfig": {
         "defaults": {
@@ -225,7 +490,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(claude_code_cost_usage_USD_total{job=\"otel-collector\", user_email=~\"$user\"}[$__range])) or vector(0)",
+          "expr": "sum(increase(claude_code_cost_usage_USD_total{job=\"otel-collector\", user_email=~\"$user\", session_id=~\"$session\"}[$__range])) or vector(0)",
           "legendFormat": "__auto",
           "instant": true,
           "range": false,
@@ -236,7 +501,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 1
+        "y": 10
       },
       "fieldConfig": {
         "defaults": {
@@ -288,7 +553,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(claude_code_token_usage_tokens_total{job=\"otel-collector\", user_email=~\"$user\"}[$__range])) or vector(0)",
+          "expr": "sum(increase(claude_code_token_usage_tokens_total{job=\"otel-collector\", user_email=~\"$user\", session_id=~\"$session\"}[$__range])) or vector(0)",
           "legendFormat": "__auto",
           "instant": true,
           "range": false,
@@ -299,7 +564,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 1
+        "y": 10
       },
       "fieldConfig": {
         "defaults": {
@@ -350,7 +615,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(claude_code_lines_of_code_count_total{job=\"otel-collector\", user_email=~\"$user\"}[$__range])) or vector(0)",
+          "expr": "sum(increase(claude_code_lines_of_code_count_total{job=\"otel-collector\", user_email=~\"$user\", session_id=~\"$session\"}[$__range])) or vector(0)",
           "legendFormat": "__auto",
           "instant": true,
           "range": false,
@@ -361,7 +626,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 1
+        "y": 10
       },
       "fieldConfig": {
         "defaults": {
@@ -412,7 +677,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | event_name=\"api_request\" [$__range])) or vector(0)",
+          "expr": "sum(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | session_id=~\"$session\" | event_name=\"api_request\" [$__range])) or vector(0)",
           "legendFormat": "",
           "queryType": "instant",
           "refId": "A"
@@ -422,7 +687,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 5
+        "y": 14
       },
       "fieldConfig": {
         "defaults": {
@@ -484,7 +749,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 5
+        "y": 14
       },
       "fieldConfig": {
         "defaults": {
@@ -535,7 +800,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(claude_code_active_time_seconds_total{job=\"otel-collector\", user_email=~\"$user\"}[$__range])) or vector(0)",
+          "expr": "sum(increase(claude_code_active_time_seconds_total{job=\"otel-collector\", user_email=~\"$user\", session_id=~\"$session\"}[$__range])) or vector(0)",
           "legendFormat": "__auto",
           "instant": true,
           "range": false,
@@ -546,7 +811,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 5
+        "y": 14
       },
       "fieldConfig": {
         "defaults": {
@@ -597,7 +862,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | event_name=\"tool_result\" [$__range])) or vector(0)",
+          "expr": "sum(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | session_id=~\"$session\" | event_name=\"tool_result\" [$__range])) or vector(0)",
           "legendFormat": "",
           "queryType": "instant",
           "refId": "A"
@@ -607,7 +872,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 5
+        "y": 14
       },
       "fieldConfig": {
         "defaults": {
@@ -652,7 +917,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 9
+        "y": 18
       },
       "panels": []
     },
@@ -671,7 +936,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (model) (rate(claude_code_cost_usage_USD_total{job=\"otel-collector\", user_email=~\"$user\"}[$__rate_interval]) * 3600)",
+          "expr": "sum by (model) (rate(claude_code_cost_usage_USD_total{job=\"otel-collector\", user_email=~\"$user\", session_id=~\"$session\"}[$__rate_interval]) * 3600)",
           "legendFormat": "{{model}}",
           "instant": false,
           "range": true,
@@ -682,7 +947,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 10
+        "y": 19
       },
       "fieldConfig": {
         "defaults": {
@@ -739,7 +1004,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (model)(increase(claude_code_cost_usage_USD_total{job=\"otel-collector\", user_email=~\"$user\"}[$__range]))",
+          "expr": "sum by (model)(increase(claude_code_cost_usage_USD_total{job=\"otel-collector\", user_email=~\"$user\", session_id=~\"$session\"}[$__range]))",
           "legendFormat": "{{model}}",
           "instant": true,
           "range": false,
@@ -750,7 +1015,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 10
+        "y": 19
       },
       "fieldConfig": {
         "defaults": {
@@ -807,7 +1072,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (model)(increase(claude_code_cost_usage_USD_total{job=\"otel-collector\", user_email=~\"$user\"}[$__range])) / (sum by (model)(increase(claude_code_token_usage_tokens_total{job=\"otel-collector\", user_email=~\"$user\"}[$__range])) > 0) * 1000",
+          "expr": "sum by (model)(increase(claude_code_cost_usage_USD_total{job=\"otel-collector\", user_email=~\"$user\", session_id=~\"$session\"}[$__range])) / (sum by (model)(increase(claude_code_token_usage_tokens_total{job=\"otel-collector\", user_email=~\"$user\", session_id=~\"$session\"}[$__range])) > 0) * 1000",
           "legendFormat": "{{model}}",
           "instant": true,
           "range": false,
@@ -818,7 +1083,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 10
+        "y": 19
       },
       "fieldConfig": {
         "defaults": {
@@ -875,7 +1140,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (type) (rate(claude_code_token_usage_tokens_total{job=\"otel-collector\", user_email=~\"$user\"}[$__rate_interval]) * 60)",
+          "expr": "sum by (type) (rate(claude_code_token_usage_tokens_total{job=\"otel-collector\", user_email=~\"$user\", session_id=~\"$session\"}[$__rate_interval]) * 60)",
           "legendFormat": "{{type}}",
           "instant": false,
           "range": true,
@@ -886,7 +1151,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 18
+        "y": 27
       },
       "fieldConfig": {
         "defaults": {
@@ -942,7 +1207,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (model)(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | event_name=\"api_request\" [$__auto]))",
+          "expr": "sum by (model)(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | session_id=~\"$session\" | event_name=\"api_request\" [$__auto]))",
           "legendFormat": "{{model}}",
           "queryType": "range",
           "refId": "A"
@@ -952,7 +1217,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 18
+        "y": 27
       },
       "fieldConfig": {
         "defaults": {
@@ -1001,7 +1266,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 26
+        "y": 35
       },
       "panels": []
     },
@@ -1020,7 +1285,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (tool_name)(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | event_name=\"tool_result\" [$__auto]))",
+          "expr": "sum by (tool_name)(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | session_id=~\"$session\" | event_name=\"tool_result\" [$__auto]))",
           "legendFormat": "{{tool_name}}",
           "queryType": "range",
           "refId": "A"
@@ -1030,7 +1295,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 27
+        "y": 36
       },
       "fieldConfig": {
         "defaults": {
@@ -1085,7 +1350,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (tool_name)(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | event_name=\"tool_result\" [$__range]))",
+          "expr": "sum by (tool_name)(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | session_id=~\"$session\" | event_name=\"tool_result\" [$__range]))",
           "legendFormat": "{{tool_name}}",
           "queryType": "instant",
           "refId": "A"
@@ -1095,7 +1360,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 27
+        "y": 36
       },
       "fieldConfig": {
         "defaults": {
@@ -1152,7 +1417,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "100 * sum by (tool_name)(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | event_name=\"tool_result\" | success=\"true\" [$__range])) / sum by (tool_name)(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | event_name=\"tool_result\" [$__range]))",
+          "expr": "100 * sum by (tool_name)(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | session_id=~\"$session\" | event_name=\"tool_result\" | success=\"true\" [$__range])) / sum by (tool_name)(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | session_id=~\"$session\" | event_name=\"tool_result\" [$__range]))",
           "legendFormat": "{{tool_name}}",
           "queryType": "instant",
           "refId": "A"
@@ -1162,7 +1427,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 27
+        "y": 36
       },
       "fieldConfig": {
         "defaults": {
@@ -1227,7 +1492,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (tool_name) (avg_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | event_name=\"tool_result\" | unwrap duration_ms [$__auto]))",
+          "expr": "sum by (tool_name) (avg_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | session_id=~\"$session\" | event_name=\"tool_result\" | unwrap duration_ms [$__auto]))",
           "legendFormat": "{{tool_name}}",
           "queryType": "range",
           "refId": "A"
@@ -1237,7 +1502,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 35
+        "y": 44
       },
       "fieldConfig": {
         "defaults": {
@@ -1293,7 +1558,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (decision, source)(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | event_name=\"tool_decision\" [$__auto]))",
+          "expr": "sum by (decision, source)(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | session_id=~\"$session\" | event_name=\"tool_decision\" [$__auto]))",
           "legendFormat": "{{decision}} ({{source}})",
           "queryType": "range",
           "refId": "A"
@@ -1303,7 +1568,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 35
+        "y": 44
       },
       "fieldConfig": {
         "defaults": {
@@ -1352,7 +1617,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 43
+        "y": 52
       },
       "panels": []
     },
@@ -1371,7 +1636,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (model) (avg_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | event_name=\"api_request\" | unwrap duration_ms [$__auto]))",
+          "expr": "sum by (model) (avg_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | session_id=~\"$session\" | event_name=\"api_request\" | unwrap duration_ms [$__auto]))",
           "legendFormat": "{{model}} avg",
           "queryType": "range",
           "refId": "A"
@@ -1381,7 +1646,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (model) (quantile_over_time(0.95, {service_name=\"claude-code\"} | user_email=~\"$user\" | event_name=\"api_request\" | unwrap duration_ms [$__auto]))",
+          "expr": "sum by (model) (quantile_over_time(0.95, {service_name=\"claude-code\"} | user_email=~\"$user\" | session_id=~\"$session\" | event_name=\"api_request\" | unwrap duration_ms [$__auto]))",
           "legendFormat": "{{model}} p95",
           "queryType": "range",
           "refId": "B"
@@ -1391,7 +1656,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 44
+        "y": 53
       },
       "fieldConfig": {
         "defaults": {
@@ -1447,7 +1712,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (status_code, model)(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | event_name=\"api_error\" [$__auto]))",
+          "expr": "sum by (status_code, model)(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | session_id=~\"$session\" | event_name=\"api_error\" [$__auto]))",
           "legendFormat": "{{model}} HTTP {{status_code}}",
           "queryType": "range",
           "refId": "A"
@@ -1457,7 +1722,7 @@
         "h": 8,
         "w": 8,
         "x": 12,
-        "y": 44
+        "y": 53
       },
       "fieldConfig": {
         "defaults": {
@@ -1512,7 +1777,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "100 * (sum(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | event_name=\"api_error\" [$__range])) or vector(0)) / (sum(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | event_name=\"api_request\" [$__range])) + (sum(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | event_name=\"api_error\" [$__range])) or vector(0)))",
+          "expr": "100 * (sum(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | session_id=~\"$session\" | event_name=\"api_error\" [$__range])) or vector(0)) / (sum(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | session_id=~\"$session\" | event_name=\"api_request\" [$__range])) + (sum(count_over_time({service_name=\"claude-code\"} | user_email=~\"$user\" | session_id=~\"$session\" | event_name=\"api_error\" [$__range])) or vector(0)))",
           "legendFormat": "",
           "queryType": "instant",
           "refId": "A"
@@ -1522,7 +1787,7 @@
         "h": 8,
         "w": 4,
         "x": 20,
-        "y": 44
+        "y": 53
       },
       "fieldConfig": {
         "defaults": {
@@ -1568,7 +1833,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 52
+        "y": 61
       },
       "panels": []
     },
@@ -1587,7 +1852,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (type)(increase(claude_code_lines_of_code_count_total{job=\"otel-collector\", user_email=~\"$user\"}[1h]))",
+          "expr": "sum by (type)(increase(claude_code_lines_of_code_count_total{job=\"otel-collector\", user_email=~\"$user\", session_id=~\"$session\"}[1h]))",
           "legendFormat": "{{type}}",
           "instant": false,
           "range": true,
@@ -1598,7 +1863,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 53
+        "y": 62
       },
       "fieldConfig": {
         "defaults": {
@@ -1653,7 +1918,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(claude_code_commit_count_total{job=\"otel-collector\", user_email=~\"$user\"}[1h])) or vector(0)",
+          "expr": "sum(increase(claude_code_commit_count_total{job=\"otel-collector\", user_email=~\"$user\", session_id=~\"$session\"}[1h])) or vector(0)",
           "legendFormat": "commits",
           "instant": false,
           "range": true,
@@ -1664,7 +1929,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(claude_code_pull_request_count_total{job=\"otel-collector\", user_email=~\"$user\"}[1h])) or vector(0)",
+          "expr": "sum(increase(claude_code_pull_request_count_total{job=\"otel-collector\", user_email=~\"$user\", session_id=~\"$session\"}[1h])) or vector(0)",
           "legendFormat": "pull requests",
           "instant": false,
           "range": true,
@@ -1675,7 +1940,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 53
+        "y": 62
       },
       "fieldConfig": {
         "defaults": {
@@ -1763,7 +2028,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 61
+        "y": 70
       },
       "fieldConfig": {
         "defaults": {
@@ -1820,7 +2085,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (user_email)(increase(claude_code_cost_usage_USD_total{job=\"otel-collector\", user_email=~\"$user\"}[$__range]))",
+          "expr": "sum by (user_email)(increase(claude_code_cost_usage_USD_total{job=\"otel-collector\", user_email=~\"$user\", session_id=~\"$session\"}[$__range]))",
           "legendFormat": "{{user_email}}",
           "instant": true,
           "range": false,
@@ -1831,7 +2096,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 61
+        "y": 70
       },
       "fieldConfig": {
         "defaults": {
@@ -1888,7 +2153,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "count by (user_email) (count by (user_email, session_id) (increase(claude_code_session_count_total{job=\"otel-collector\", user_email=~\"$user\"}[$__range])))",
+          "expr": "count by (user_email) (count by (user_email, session_id) (increase(claude_code_session_count_total{job=\"otel-collector\", user_email=~\"$user\", session_id=~\"$session\"}[$__range])))",
           "legendFormat": "{{user_email}}",
           "instant": true,
           "range": false,
@@ -1899,7 +2164,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 61
+        "y": 70
       },
       "fieldConfig": {
         "defaults": {
@@ -1950,7 +2215,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 69
+        "y": 78
       },
       "panels": []
     },
@@ -1969,7 +2234,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{service_name=\"claude-code\"} | user_email=~\"$user\" | event_name=\"tool_result\" | line_format \"{{.event_timestamp}} [{{.tool_name}}] {{if eq .success \\\"true\\\"}}✅{{else}}❌{{end}} {{.duration_ms}}ms {{if .error}}ERROR: {{.error}}{{end}}\"",
+          "expr": "{service_name=\"claude-code\"} | user_email=~\"$user\" | session_id=~\"$session\" | event_name=\"tool_result\" | line_format \"{{.event_timestamp}} [{{.tool_name}}] {{if eq .success \\\"true\\\"}}✅{{else}}❌{{end}} {{.duration_ms}}ms {{if .error}}ERROR: {{.error}}{{end}}\"",
           "queryType": "range",
           "refId": "A"
         }
@@ -1978,7 +2243,7 @@
         "h": 10,
         "w": 12,
         "x": 0,
-        "y": 70
+        "y": 79
       },
       "options": {
         "showTime": false,
@@ -2006,7 +2271,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{service_name=\"claude-code\"} | user_email=~\"$user\" | event_name=\"api_request\" | line_format \"{{.event_timestamp}} [{{.model}}] {{.duration_ms}}ms in={{.input_tokens}} out={{.output_tokens}} cache_read={{.cache_read_tokens}} cache_create={{.cache_creation_tokens}} cost=${{.cost_usd}}\"",
+          "expr": "{service_name=\"claude-code\"} | user_email=~\"$user\" | session_id=~\"$session\" | event_name=\"api_request\" | line_format \"{{.event_timestamp}} [{{.model}}] {{.duration_ms}}ms in={{.input_tokens}} out={{.output_tokens}} cache_read={{.cache_read_tokens}} cache_create={{.cache_creation_tokens}} cost=${{.cost_usd}}\"",
           "queryType": "range",
           "refId": "A"
         }
@@ -2015,7 +2280,7 @@
         "h": 10,
         "w": 12,
         "x": 12,
-        "y": 70
+        "y": 79
       },
       "options": {
         "showTime": false,
@@ -2043,7 +2308,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{service_name=\"claude-code\"} | user_email=~\"$user\" | event_name=\"api_error\" | line_format \"{{.event_timestamp}} [{{.model}}] ❌ HTTP {{.status_code}} attempt={{.attempt}} {{.duration_ms}}ms ERROR: {{.error}}\"",
+          "expr": "{service_name=\"claude-code\"} | user_email=~\"$user\" | session_id=~\"$session\" | event_name=\"api_error\" | line_format \"{{.event_timestamp}} [{{.model}}] ❌ HTTP {{.status_code}} attempt={{.attempt}} {{.duration_ms}}ms ERROR: {{.error}}\"",
           "queryType": "range",
           "refId": "A"
         }
@@ -2052,7 +2317,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 80
+        "y": 89
       },
       "options": {
         "showTime": false,
@@ -2066,6 +2331,104 @@
       }
     },
     {
+      "id": 47,
+      "type": "row",
+      "title": "🧵 Traces",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 97
+      },
+      "panels": []
+    },
+    {
+      "id": 48,
+      "type": "table",
+      "title": "Interactions",
+      "description": "One row per user prompt (claude_code.interaction root span). Empty until Claude Code runs with CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1 and OTEL_TRACES_EXPORTER=otlp. Click a trace id to open the span tree.",
+      "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 98
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          },
+          "refId": "A",
+          "queryType": "traceql",
+          "limit": 50,
+          "tableType": "spans",
+          "query": "{ name = \"claude_code.interaction\" && .session.id =~ \"$session\" } | select(span.interaction.sequence, span.user_prompt_length, span.interaction.duration_ms)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Start time",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 49,
+      "type": "traces",
+      "title": "Trace Search",
+      "description": "All spans for the selected session. From any span, the logs icon opens the session's events and transcript records in Loki.",
+      "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 98
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          },
+          "refId": "A",
+          "queryType": "traceql",
+          "limit": 50,
+          "spss": 200,
+          "tableType": "traces",
+          "query": "{ .session.id =~ \"$session\" }"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
       "id": 36,
       "type": "row",
       "title": "💬 Conversations (full request & response)",
@@ -2074,7 +2437,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 88
+        "y": 107
       },
       "panels": []
     },
@@ -2093,7 +2456,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum(count_over_time({service_name=\"claude-code-transcripts\", project=~\"$project\"} | session_id =~ \".*$session.*\" [$__range]))",
+          "expr": "sum(count_over_time({service_name=\"claude-code-transcripts\", project=~\"$project\"} | session_id=~\"$session\" [$__range]))",
           "queryType": "instant",
           "refId": "A"
         }
@@ -2102,7 +2465,7 @@
         "h": 4,
         "w": 8,
         "x": 0,
-        "y": 89
+        "y": 108
       },
       "fieldConfig": {
         "defaults": {
@@ -2145,7 +2508,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum(count_over_time({service_name=\"claude-code-transcripts\", project=~\"$project\", record_type=\"assistant\"} | session_id =~ \".*$session.*\" [$__range]))",
+          "expr": "sum(count_over_time({service_name=\"claude-code-transcripts\", project=~\"$project\", record_type=\"assistant\"} | session_id=~\"$session\" [$__range]))",
           "queryType": "instant",
           "refId": "A"
         }
@@ -2154,7 +2517,7 @@
         "h": 4,
         "w": 8,
         "x": 8,
-        "y": 89
+        "y": 108
       },
       "fieldConfig": {
         "defaults": {
@@ -2197,7 +2560,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum(count_over_time({service_name=\"claude-code-transcripts\", project=~\"$project\", record_type=\"user\"} | session_id =~ \".*$session.*\" [$__range]))",
+          "expr": "sum(count_over_time({service_name=\"claude-code-transcripts\", project=~\"$project\", record_type=\"user\"} | session_id=~\"$session\" [$__range]))",
           "queryType": "instant",
           "refId": "A"
         }
@@ -2206,7 +2569,7 @@
         "h": 4,
         "w": 8,
         "x": 16,
-        "y": 89
+        "y": 108
       },
       "fieldConfig": {
         "defaults": {
@@ -2249,7 +2612,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (record_type) (count_over_time({service_name=\"claude-code-transcripts\", project=~\"$project\"} | session_id =~ \".*$session.*\" [$__auto]))",
+          "expr": "sum by (record_type) (count_over_time({service_name=\"claude-code-transcripts\", project=~\"$project\"} | session_id=~\"$session\" [$__auto]))",
           "queryType": "range",
           "legendFormat": "{{record_type}}",
           "refId": "A"
@@ -2259,7 +2622,7 @@
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 93
+        "y": 112
       },
       "fieldConfig": {
         "defaults": {
@@ -2301,7 +2664,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{service_name=\"claude-code-transcripts\", project=~\"$project\", record_type=\"user\"} | session_id =~ \".*$session.*\" | json t0=\"message.content[0].text\", t1=\"message.content[1].text\" | t0 != \"\" or t1 != \"\" | line_format \"{{.t0}}{{.t1}}\"",
+          "expr": "{service_name=\"claude-code-transcripts\", project=~\"$project\", record_type=\"user\"} | session_id=~\"$session\" | json t0=\"message.content[0].text\", t1=\"message.content[1].text\" | t0 != \"\" or t1 != \"\" | line_format \"{{.t0}}{{.t1}}\"",
           "queryType": "range",
           "refId": "A"
         }
@@ -2310,7 +2673,7 @@
         "h": 12,
         "w": 12,
         "x": 0,
-        "y": 100
+        "y": 119
       },
       "options": {
         "showTime": true,
@@ -2338,7 +2701,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{service_name=\"claude-code-transcripts\", project=~\"$project\", record_type=\"assistant\"} | session_id =~ \".*$session.*\" | json t0=\"message.content[0].text\", t1=\"message.content[1].text\", t2=\"message.content[2].text\" | t0 != \"\" or t1 != \"\" or t2 != \"\" | line_format \"{{.t0}}{{.t1}}{{.t2}}\"",
+          "expr": "{service_name=\"claude-code-transcripts\", project=~\"$project\", record_type=\"assistant\"} | session_id=~\"$session\" | json t0=\"message.content[0].text\", t1=\"message.content[1].text\", t2=\"message.content[2].text\" | t0 != \"\" or t1 != \"\" or t2 != \"\" | line_format \"{{.t0}}{{.t1}}{{.t2}}\"",
           "queryType": "range",
           "refId": "A"
         }
@@ -2347,7 +2710,7 @@
         "h": 12,
         "w": 12,
         "x": 12,
-        "y": 100
+        "y": 119
       },
       "options": {
         "showTime": true,
@@ -2375,7 +2738,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{service_name=\"claude-code-transcripts\", project=~\"$project\", record_type=\"assistant\"} | session_id =~ \".*$session.*\" |= \"\\\"type\\\":\\\"tool_use\\\"\"",
+          "expr": "{service_name=\"claude-code-transcripts\", project=~\"$project\", record_type=\"assistant\"} | session_id=~\"$session\" |= \"\\\"type\\\":\\\"tool_use\\\"\"",
           "queryType": "range",
           "refId": "A"
         }
@@ -2384,7 +2747,7 @@
         "h": 12,
         "w": 12,
         "x": 0,
-        "y": 112
+        "y": 131
       },
       "options": {
         "showTime": true,
@@ -2412,7 +2775,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{service_name=\"claude-code-transcripts\", project=~\"$project\", record_type=\"user\"} | session_id =~ \".*$session.*\" |= \"\\\"type\\\":\\\"tool_result\\\"\"",
+          "expr": "{service_name=\"claude-code-transcripts\", project=~\"$project\", record_type=\"user\"} | session_id=~\"$session\" |= \"\\\"type\\\":\\\"tool_result\\\"\"",
           "queryType": "range",
           "refId": "A"
         }
@@ -2421,7 +2784,7 @@
         "h": 12,
         "w": 12,
         "x": 12,
-        "y": 112
+        "y": 131
       },
       "options": {
         "showTime": true,
@@ -2449,7 +2812,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{service_name=\"claude-code-transcripts\", project=~\"$project\"} | session_id =~ \".*$session.*\"",
+          "expr": "{service_name=\"claude-code-transcripts\", project=~\"$project\"} | session_id=~\"$session\"",
           "queryType": "range",
           "refId": "A"
         }
@@ -2458,7 +2821,7 @@
         "h": 14,
         "w": 24,
         "x": 0,
-        "y": 124
+        "y": 143
       },
       "options": {
         "showTime": true,

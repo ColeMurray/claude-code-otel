@@ -9,6 +9,8 @@ deleteDatasources:
     orgId: 1
   - name: alertmanager
     orgId: 1
+  - name: tempo
+    orgId: 1
 
 datasources:
   - name: prometheus
@@ -25,3 +27,34 @@ datasources:
     access: proxy
     url: http://loki:3100
     editable: false
+    jsonData:
+      # Any session_id shown in a log line's details pane links to that
+      # session's traces.
+      derivedFields:
+        - name: traces
+          matcherType: label
+          matcherRegex: session_id
+          datasourceUid: tempo
+          query: '{ .session.id = "${__value.raw}" }'
+
+  - name: tempo
+    uid: tempo
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    editable: false
+    jsonData:
+      # From any span, jump to the session's events and transcript records.
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: "-5m"
+        spanEndTimeShift: "5m"
+        tags:
+          - key: session.id
+            value: session_id
+        filterByTraceID: false
+        filterBySpanID: false
+        customQuery: true
+        query: '{service_name=~"claude-code|claude-code-transcripts"} | ${__tags}'
+      nodeGraph:
+        enabled: false
