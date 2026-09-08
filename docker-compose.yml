@@ -66,6 +66,35 @@ services:
     networks:
       - otel-network
 
+  # Token and cost dashboard from telemetry-dev/stats. Reads the same
+  # transcripts as Alloy into its own SQLite database. Its cost figures are
+  # estimated from the models.dev catalog; Grafana shows the cost Claude Code
+  # reports. The adapter only scans ~/.claude/projects, so the mount must land
+  # under the container user's home.
+  stats:
+    build:
+      context: ./stats
+      args:
+        STATS_VERSION: ${STATS_VERSION:-0.1.5}
+    container_name: stats
+    environment:
+      - TZ=${TZ:-America/Toronto}
+      - TELEMETRY_STATS_DATA_DIR=/var/lib/telemetry-stats
+      - STATS_SYNC_INTERVAL=60
+    volumes:
+      - ${CLAUDE_TRANSCRIPTS_DIR:-${HOME}/.claude/projects}:/root/.claude/projects:ro
+      - stats-data:/var/lib/telemetry-stats
+    ports:
+      - "3847:3847"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3847/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+    restart: unless-stopped
+    networks:
+      - otel-network
+
   grafana:
     image: grafana/grafana-oss:latest
     container_name: grafana
@@ -89,4 +118,5 @@ volumes:
   loki-data:
   alloy-data:
   prometheus-data:
-  grafana-data: 
+  grafana-data:
+  stats-data: 

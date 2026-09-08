@@ -31,6 +31,7 @@ Monitor development productivity with comprehensive session analytics, tool usag
 - **Performance Metrics**: API latency, success rates, and bottleneck identification
 - **Productivity Insights**: Lines of code changes, commits, and pull requests
 - **Conversation Capture**: Full prompt, response, tool call and tool result text, searchable in Grafana
+- **Token & Cost Dashboard**: [Telemetry Stats](https://github.com/telemetry-dev/stats) runs beside Grafana for per-model, per-project and per-session token views
 
 ### 📊 **Enhanced Analytics**
 - **API Request Tracking**: Monitor actual request counts by model version
@@ -53,9 +54,10 @@ Claude Code ──otlp──→ OpenTelemetry Collector ──→ Prometheus (me
             ──jsonl─→ Grafana Alloy ─────────────→ Loki (conversations)
                                                       ↓
                                         Grafana (visualization & analysis)
+            ──jsonl─→ Telemetry Stats ───────────→ SQLite → stats UI (tokens & cost)
 ```
 
-Two independent paths feed the stack. OpenTelemetry carries **metrics and event metadata**. Alloy tails the session transcripts Claude Code already writes to disk, which carry the **full text** of prompts, replies, tool inputs and tool results — see [Conversation Capture](#-conversation-capture).
+Three paths feed the stack. OpenTelemetry carries **metrics and event metadata**. Alloy tails the session transcripts Claude Code already writes to disk, which carry the **full text** of prompts, replies, tool inputs and tool results — see [Conversation Capture](#-conversation-capture). Telemetry Stats reads the same transcripts into its own database for a second, token-centric view — see [Telemetry Stats](#-telemetry-stats).
 
 ### Components
 
@@ -66,6 +68,7 @@ Two independent paths feed the stack. OpenTelemetry carries **metrics and event 
 | **Loki** | Log & conversation storage | 3100 | - |
 | **Grafana Alloy** | Transcript tailing → Loki | 12345 | http://localhost:12345 |
 | **Grafana** | Dashboards & visualization | 3001 | http://localhost:3001 |
+| **Telemetry Stats** | Token & cost dashboard | 3847 | http://localhost:3847 |
 
 Grafana and Prometheus are published on **3001** and **9091** rather than their
 defaults, so the stack does not collide with an app already using 3000 or 9090.
@@ -82,6 +85,7 @@ their data:
 | `loki-data` | events, conversations, and the compactor's retention state |
 | `alloy-data` | per-file read positions, so a restart resumes instead of re-ingesting |
 | `grafana-data` | users, preferences, and manually saved dashboards |
+| `stats-data` | Telemetry Stats' SQLite database, pinned timezone, and pricing cache |
 
 `make clean` removes the volumes along with the containers, discarding all of it.
 
@@ -117,6 +121,7 @@ claude
 
 ### 3. Access Dashboards
 - **Grafana**: http://localhost:3001 (admin/admin)
+- **Telemetry Stats**: http://localhost:3847
 - **Prometheus**: http://localhost:9091
 
 > 🖼️ **Visual Guide**: Check out the [Dashboard Screenshots](#-dashboard-screenshots) to see what your dashboards will look like!
@@ -221,7 +226,7 @@ The provisioned **Claude Code Observability** dashboard (`claude-code-dashboard.
 ### Data sources
 - Metrics come from Prometheus scraping the collector. Prometheus keeps the collector's `job="claude-code"` label as `exported_job`; panels filter on `job="otel-collector"`.
 - Events come from Loki. Claude Code event attributes (`tool_name`, `model`, `duration_ms`, `success`, ...) are stored as structured metadata, so LogQL filters them directly, for example `| event_name="tool_result" | success="true"`.
-- Conversations come from Loki under `service_name="claude-code-transcripts"`, kept separate from the OTel event stream.
+- Conversations come from Loki under `service_name="claude-code-transcripts"`, kept separate from the OTel event stream. The `project` label is the full working directory path, so two checkouts with the same directory name stay apart.
 - Datasources are provisioned with fixed uids `prometheus` and `loki`, which the dashboard references. [grafana-datasources.yml](grafana-datasources.yml) deletes any earlier entries of those names first so the uids apply on an existing volume, marks both read-only, and no longer provisions an alertmanager datasource.
 
 ## 💬 Conversation Capture
@@ -290,6 +295,52 @@ Point Alloy elsewhere with `CLAUDE_TRANSCRIPTS_DIR`:
 CLAUDE_TRANSCRIPTS_DIR=/path/to/projects make up
 ```
 
+## 🧮 Telemetry Stats
+
+[telemetry-dev/stats](https://github.com/telemetry-dev/stats) is a local dashboard for
+token usage across AI coding agents. The stack runs it as the `stats` service so its
+per-model, per-project and per-session views sit next to Grafana. It reads the same
+transcript directory Alloy tails, syncs once at start and then every 60 seconds, and keeps
+its SQLite database in the `stats-data` volume.
+
+Grafana keeps everything Telemetry Stats has no data model for: tool usage, API latency and
+errors, users, commits and pull requests, and conversation text.
+
+### Two cost figures
+
+The two dashboards show different dollar totals by design.
+
+| Dashboard | Figure | Source |
+|---|---|---|
+| Grafana | **Reported cost** | `claude_code.cost.usage`, computed by Claude Code and exported over OpenTelemetry |
+| Telemetry Stats | **Estimated cost** | Token counts priced against the [models.dev](https://models.dev) catalog, because most transcript records carry no `costUSD` field |
+
+When they disagree, the reported cost is the one to trust. Telemetry Stats marks its figure
+"estimated" and never mixes the two.
+
+Token totals differ too. Telemetry Stats reads every transcript on disk, including sessions
+that ran before the stack existed or without `CLAUDE_CODE_ENABLE_TELEMETRY` set, and
+subagent sidechains. Prometheus only holds what Claude Code exported while the stack was
+running. Expect Telemetry Stats to show more.
+
+### Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `CLAUDE_TRANSCRIPTS_DIR` | `~/.claude/projects` | Transcript directory, shared with Alloy |
+| `TZ` | `America/Toronto` | Day boundaries in Telemetry Stats. Pinned on first start; change it by removing the `stats-data` volume or in the stats Settings page |
+| `STATS_VERSION` | `0.1.5` | npm version baked into the image at `docker compose build stats` |
+
+The image installs the published npm package on `node:22-slim`. Nothing in the container
+sends data anywhere; the stats UI binds to the compose network only and is published on 3847.
+
+### Upgrading from the basename `project` label
+
+Earlier versions labelled transcript records with the directory basename. Records already in
+Loki keep that label until the 30-day retention drops them, so the project dropdown shows both
+forms for a while. To re-ingest everything under the new label, stop the stack, remove the
+`loki-data` and `alloy-data` volumes, and start it again. Prometheus history is unaffected.
+
 ## 🔧 Advanced Configuration
 
 ### Environment Variables
@@ -354,8 +405,9 @@ make logs-prometheus      # View Prometheus logs only
 make logs-grafana         # View Grafana logs only
 make logs-loki            # View Loki logs only
 make logs-alloy           # View transcript shipper logs
+make logs-stats           # View Telemetry Stats logs
 make status               # Show service status
-make transcripts          # Show transcript ingestion counts
+make transcripts          # Show transcript ingestion and stats sync counts
 
 # Validation
 make validate-config     # Validate all configs

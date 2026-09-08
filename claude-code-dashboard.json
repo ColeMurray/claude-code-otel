@@ -120,7 +120,20 @@
       }
     ]
   },
-  "links": [],
+  "links": [
+    {
+      "title": "Telemetry Stats (tokens & cost)",
+      "type": "link",
+      "url": "http://localhost:3847",
+      "targetBlank": true,
+      "icon": "external link",
+      "tooltip": "Token and cost dashboard from telemetry-dev/stats",
+      "asDropdown": false,
+      "includeVars": false,
+      "keepTime": false,
+      "tags": []
+    }
+  ],
   "panels": [
     {
       "id": 1,

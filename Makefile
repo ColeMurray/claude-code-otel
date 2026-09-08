@@ -1,5 +1,5 @@
 # Claude Code Observability Stack
-.PHONY: help up down logs restart clean validate-config transcripts
+.PHONY: help up down logs restart clean validate-config transcripts logs-stats
 
 help: ## Show this help message
 	@echo "Claude Code Observability Stack"
@@ -16,6 +16,7 @@ up: ## Start the observability stack
 	@echo "🔍 Prometheus: http://localhost:9091"
 	@echo "📄 Loki: http://localhost:3100"
 	@echo "💬 Alloy (transcripts): http://localhost:12345"
+	@echo "🧮 Telemetry Stats (tokens & cost): http://localhost:3847"
 
 
 down: ## Stop the observability stack
@@ -46,6 +47,9 @@ logs-loki: ## Show Loki logs
 logs-alloy: ## Show Alloy (transcript shipper) logs
 	docker compose logs -f alloy
 
+logs-stats: ## Show Telemetry Stats logs
+	docker compose logs -f stats
+
 transcripts: ## Show how many transcript records Loki has indexed
 	@echo "💬 Claude Code Transcript Ingestion"
 	@echo "===================================="
@@ -57,7 +61,13 @@ transcripts: ## Show how many transcript records Loki has indexed
 		| python3 -c 'import json,sys; r=json.load(sys.stdin).get("data",{}).get("result",[]); print("\n".join("  %-10s %s" % (m["metric"].get("record_type","?"), m["value"][1]) for m in r) or "  (nothing indexed yet)")' \
 		2>/dev/null || echo "  ⚠️  Loki not reachable on :3100"
 	@echo ""
+	@echo "Telemetry Stats last sync:"
+	@curl -sf 'http://localhost:3847/api/sync' \
+		| python3 -c 'import json,sys; r=json.load(sys.stdin).get("lastRun") or {}; print("  processed %s files, %s unchanged, %s new events, %s warnings" % (r.get("processed","?"), r.get("skipped","?"), r.get("inserted","?"), r.get("warnings","?")) if r else "  (no sync yet)")' \
+		2>/dev/null || echo "  ⚠️  Telemetry Stats not reachable on :3847"
+	@echo ""
 	@echo "🔍 Alloy pipeline UI: http://localhost:12345"
+	@echo "🧮 Telemetry Stats:   http://localhost:3847"
 
 clean: ## Clean up containers and volumes
 	@echo "🧹 Cleaning up..."
@@ -93,6 +103,7 @@ status: ## Show stack status
 
 	@echo "  Collector:    http://localhost:4317 (gRPC), http://localhost:4318 (HTTP)"
 	@echo "  Alloy:        http://localhost:12345"
+	@echo "  Stats:        http://localhost:3847"
 
 setup-claude: ## Display Claude Code telemetry setup instructions
 	@echo "🤖 Claude Code Telemetry Setup"

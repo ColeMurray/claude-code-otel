@@ -53,13 +53,11 @@ loki.process "claude_transcripts" {
     drop_counter_reason = "not_a_conversation_record"
   }
 
-  stage.regex {
-    source     = "cwd"
-    expression = "(?P<project>[^/]+)/?$"
-  }
-
+  // The full path, not the basename: two checkouts named "api" under
+  // different parents are different projects. Telemetry Stats labels its
+  // projects the same way.
   stage.labels {
-    values = { project = "project" }
+    values = { project = "cwd" }
   }
 
   // One stream per file would grow without bound as sessions accumulate.
