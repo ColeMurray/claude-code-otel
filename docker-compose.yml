@@ -50,6 +50,7 @@ services:
       - ./grafana-datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
       - ./grafana-dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
       - ./claude-code-dashboard.json:/var/lib/grafana/dashboards/claude-code-dashboard.json:ro
+      - ./claude-code-users-dashboard.json:/var/lib/grafana/dashboards/claude-code-users-dashboard.json:ro
     ports:
       - "3000:3000"
     restart: unless-stopped
